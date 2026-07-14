@@ -16,7 +16,9 @@ const { execSync, spawn } = require("child_process")
 const { v4: uuidv4 } = require("uuid")
 
 // ─── Configuration ───────────────────────────────────────────────
-const API_PORT = process.env.PORT || process.env.API_PORT || 8080
+// PaaS convention: the platform injects PORT (e.g. Snapdeploy uses 3000).
+// We honor PORT first, then API_PORT, then default to 3000.
+const API_PORT = parseInt(process.env.PORT || process.env.API_PORT || "3000", 10)
 const VPN_PORT = parseInt(process.env.VPN_PORT || "443", 10)
 const ADMIN_TOKEN = process.env.ADMIN_TOKEN || "omnisni-admin-change-me"
 const REALITY_SNI = process.env.REALITY_SNI || "www.microsoft.com"
@@ -25,11 +27,48 @@ const XRAY_CONFIG_PATH = path.join(DATA_DIR, "xray-config.json")
 const SINGBOX_CONFIG_PATH = path.join(DATA_DIR, "singbox-config.json")
 const DB_PATH = path.join(DATA_DIR, "accounts.json")
 
-const HY2_PORT = parseInt(process.env.HY2_PORT || "8443", 10)
-const TUIC_PORT = parseInt(process.env.TUIC_PORT || "8388", 10)
-const WG_PORT = parseInt(process.env.WG_PORT || "51820", 10)
-const GRPC_PORT = parseInt(process.env.GRPC_PORT || "444", 10)
-const WS_PORT = parseInt(process.env.WS_PORT || "445", 10)
+// VPN inbound ports — each protocol gets a UNIQUE port (no collisions).
+// Previous version used VPN_PORT+N arithmetic which caused conflicts:
+//   VMess+TLS was VPN_PORT+2=445 (clashed with VLESS+WS=445)
+//   VMess+WS  was WS_PORT+1=446  (clashed with Trojan+TLS=446)
+//   Hysteria2 was 8443            (clashed with VLESS+Reality=8443)
+// Now every protocol has its own explicit port.
+const VLESS_PORT      = VPN_PORT                          // 443  TCP
+const REALITY_PORT    = parseInt(process.env.REALITY_PORT    || "8443", 10)  // TCP
+const VLESS_WS_PORT   = parseInt(process.env.WS_PORT         || "445",  10)  // TCP
+const VLESS_GRPC_PORT = parseInt(process.env.GRPC_PORT       || "444",  10)  // TCP
+const VMESS_PORT      = parseInt(process.env.VMESS_PORT      || "2053", 10)  // TCP (Cloudflare HTTPS alt)
+const VMESS_WS_PORT   = parseInt(process.env.VMESS_WS_PORT   || "2096", 10)  // TCP (Cloudflare HTTPS alt)
+const TROJAN_PORT     = parseInt(process.env.TROJAN_PORT     || "446",  10)  // TCP
+const TROJAN_WS_PORT  = parseInt(process.env.TROJAN_WS_PORT  || "447",  10)  // TCP
+const SS_PORT         = parseInt(process.env.SS_PORT         || "8389", 10)  // TCP+UDP
+const SS2022_PORT     = parseInt(process.env.SS2022_PORT     || "8390", 10)  // TCP+UDP
+const HY2_PORT        = parseInt(process.env.HY2_PORT        || "8444", 10)  // UDP (was 8443, clashed with Reality)
+const TUIC_PORT       = parseInt(process.env.TUIC_PORT       || "8388", 10)  // UDP
+const WG_PORT         = parseInt(process.env.WG_PORT         || "51820", 10)  // UDP
+
+// Sanity check: ensure no two protocols share a port.
+// (TCP and UDP can share a port number, so we only flag same-protocol-type clashes.)
+; (function verifyNoPortConflicts() {
+  const tcpPorts = {
+    "VLESS+TLS": VLESS_PORT, "VLESS+Reality": REALITY_PORT,
+    "VLESS+WS": VLESS_WS_PORT, "VLESS+gRPC": VLESS_GRPC_PORT,
+    "VMess+TLS": VMESS_PORT, "VMess+WS": VMESS_WS_PORT,
+    "Trojan+TLS": TROJAN_PORT, "Trojan+WS": TROJAN_WS_PORT,
+    "Shadowsocks": SS_PORT, "Shadowsocks-2022": SS2022_PORT,
+  }
+  const udpPorts = {
+    "Hysteria2": HY2_PORT, "TUIC": TUIC_PORT, "WireGuard": WG_PORT,
+  }
+  const seen = {}
+  for (const [name, port] of Object.entries({ ...tcpPorts, ...udpPorts })) {
+    if (seen[port]) {
+      console.error(`[omnisni] FATAL: port conflict — ${name} and ${seen[port]} both use ${port}`)
+      process.exit(1)
+    }
+    seen[port] = name
+  }
+})()
 
 if (!fs.existsSync(DATA_DIR)) fs.mkdirSync(DATA_DIR, { recursive: true })
 
@@ -82,16 +121,16 @@ const store = {
 
 // ─── Protocol definitions ────────────────────────────────────────
 const SUPPORTED_PROTOCOLS = [
-  { id: "vless",            name: "VLESS + TLS",                    engine: "xray",    port: VPN_PORT },
-  { id: "vless_reality",    name: "VLESS + Reality",                engine: "xray",    port: 8443 },
-  { id: "vless_ws",         name: "VLESS + WebSocket + TLS",        engine: "xray",    port: WS_PORT },
-  { id: "vless_grpc",       name: "VLESS + gRPC + TLS",             engine: "xray",    port: GRPC_PORT },
-  { id: "vmess",            name: "VMess + TLS",                    engine: "xray",    port: VPN_PORT + 2 },
-  { id: "vmess_ws",         name: "VMess + WebSocket + TLS",        engine: "xray",    port: WS_PORT + 1 },
-  { id: "trojan",           name: "Trojan + TLS",                   engine: "xray",    port: VPN_PORT + 3 },
-  { id: "trojan_ws",        name: "Trojan + WebSocket + TLS",       engine: "xray",    port: WS_PORT + 2 },
-  { id: "shadowsocks",      name: "Shadowsocks (chacha20)",         engine: "xray",    port: 8389 },
-  { id: "shadowsocks_2022", name: "Shadowsocks 2022 (blake3)",      engine: "xray",    port: 8390 },
+  { id: "vless",            name: "VLESS + TLS",                    engine: "xray",    port: VLESS_PORT },
+  { id: "vless_reality",    name: "VLESS + Reality",                engine: "xray",    port: REALITY_PORT },
+  { id: "vless_ws",         name: "VLESS + WebSocket + TLS",        engine: "xray",    port: VLESS_WS_PORT },
+  { id: "vless_grpc",       name: "VLESS + gRPC + TLS",             engine: "xray",    port: VLESS_GRPC_PORT },
+  { id: "vmess",            name: "VMess + TLS",                    engine: "xray",    port: VMESS_PORT },
+  { id: "vmess_ws",         name: "VMess + WebSocket + TLS",        engine: "xray",    port: VMESS_WS_PORT },
+  { id: "trojan",           name: "Trojan + TLS",                   engine: "xray",    port: TROJAN_PORT },
+  { id: "trojan_ws",        name: "Trojan + WebSocket + TLS",       engine: "xray",    port: TROJAN_WS_PORT },
+  { id: "shadowsocks",      name: "Shadowsocks (chacha20)",         engine: "xray",    port: SS_PORT },
+  { id: "shadowsocks_2022", name: "Shadowsocks 2022 (blake3)",      engine: "xray",    port: SS2022_PORT },
   { id: "hysteria2",        name: "Hysteria 2 (QUIC)",              engine: "singbox", port: HY2_PORT },
   { id: "tuic",             name: "TUIC v5 (QUIC)",                 engine: "singbox", port: TUIC_PORT },
   { id: "wireguard",        name: "WireGuard",                      engine: "singbox", port: WG_PORT },
@@ -173,7 +212,7 @@ function generateXrayConfig() {
 
   if (buckets.vless.length) {
     inbounds.push({
-      listen: "0.0.0.0", port: VPN_PORT, protocol: "vless",
+      listen: "0.0.0.0", port: VLESS_PORT, protocol: "vless",
       settings: { clients: buckets.vless, decryption: "none" },
       streamSettings: { network: "tcp", security: "tls", tlsSettings },
       sniffing: { enabled: true, destOverride: ["http", "tls"] },
@@ -182,7 +221,7 @@ function generateXrayConfig() {
 
   if (buckets.vless_reality.length) {
     inbounds.push({
-      listen: "0.0.0.0", port: 8443, protocol: "vless",
+      listen: "0.0.0.0", port: REALITY_PORT, protocol: "vless",
       settings: { clients: buckets.vless_reality, decryption: "none" },
       streamSettings: {
         network: "tcp", security: "reality",
@@ -197,7 +236,7 @@ function generateXrayConfig() {
 
   if (buckets.vless_ws.length) {
     inbounds.push({
-      listen: "0.0.0.0", port: WS_PORT, protocol: "vless",
+      listen: "0.0.0.0", port: VLESS_WS_PORT, protocol: "vless",
       settings: { clients: buckets.vless_ws, decryption: "none" },
       streamSettings: { network: "ws", security: "tls", tlsSettings, wsSettings: { path: "/vless-ws" } },
       sniffing: { enabled: true, destOverride: ["http", "tls"] },
@@ -206,7 +245,7 @@ function generateXrayConfig() {
 
   if (buckets.vless_grpc.length) {
     inbounds.push({
-      listen: "0.0.0.0", port: GRPC_PORT, protocol: "vless",
+      listen: "0.0.0.0", port: VLESS_GRPC_PORT, protocol: "vless",
       settings: { clients: buckets.vless_grpc, decryption: "none" },
       streamSettings: { network: "grpc", security: "tls", tlsSettings, grpcSettings: { serviceName: "omnisni" } },
     })
@@ -214,7 +253,7 @@ function generateXrayConfig() {
 
   if (buckets.vmess.length) {
     inbounds.push({
-      listen: "0.0.0.0", port: VPN_PORT + 2, protocol: "vmess",
+      listen: "0.0.0.0", port: VMESS_PORT, protocol: "vmess",
       settings: { clients: buckets.vmess },
       streamSettings: { network: "tcp", security: "tls", tlsSettings },
     })
@@ -222,7 +261,7 @@ function generateXrayConfig() {
 
   if (buckets.vmess_ws.length) {
     inbounds.push({
-      listen: "0.0.0.0", port: WS_PORT + 1, protocol: "vmess",
+      listen: "0.0.0.0", port: VMESS_WS_PORT, protocol: "vmess",
       settings: { clients: buckets.vmess_ws },
       streamSettings: { network: "ws", security: "tls", tlsSettings, wsSettings: { path: "/vmess-ws" } },
     })
@@ -230,7 +269,7 @@ function generateXrayConfig() {
 
   if (buckets.trojan.length) {
     inbounds.push({
-      listen: "0.0.0.0", port: VPN_PORT + 3, protocol: "trojan",
+      listen: "0.0.0.0", port: TROJAN_PORT, protocol: "trojan",
       settings: { clients: buckets.trojan },
       streamSettings: { network: "tcp", security: "tls", tlsSettings },
     })
@@ -238,7 +277,7 @@ function generateXrayConfig() {
 
   if (buckets.trojan_ws.length) {
     inbounds.push({
-      listen: "0.0.0.0", port: WS_PORT + 2, protocol: "trojan",
+      listen: "0.0.0.0", port: TROJAN_WS_PORT, protocol: "trojan",
       settings: { clients: buckets.trojan_ws },
       streamSettings: { network: "ws", security: "tls", tlsSettings, wsSettings: { path: "/trojan-ws" } },
     })
@@ -247,14 +286,14 @@ function generateXrayConfig() {
   // Shadowsocks (always present — uses a persistent password)
   const ssPassword = loadOrGenerateString("ss-password.txt", () => genPassword(16))
   inbounds.push({
-    listen: "0.0.0.0", port: 8389, protocol: "shadowsocks",
+    listen: "0.0.0.0", port: SS_PORT, protocol: "shadowsocks",
     settings: { method: "chacha20-ietf-poly1305", password: ssPassword, network: "tcp,udp" },
   })
 
   // Shadowsocks 2022
   const ss2022Key = loadOrGenerateString("ss2022-key.txt", () => genSS2022Key())
   inbounds.push({
-    listen: "0.0.0.0", port: 8390, protocol: "shadowsocks",
+    listen: "0.0.0.0", port: SS2022_PORT, protocol: "shadowsocks",
     settings: { method: "2022-blake3-aes-128-gcm", password: ss2022Key, network: "tcp,udp" },
   })
 
@@ -375,28 +414,28 @@ function generateClientConfig(acct, sni) {
 
   return {
     v2ray: {
-      shareUrl: `vless://${uuid}@${host}:${VPN_PORT}?security=tls&encryption=none&type=tcp&fp=chrome&flow=xtls-rprx-vision&sni=${sni}&allowInsecure=1#OmniSNI-${sni}`,
+      shareUrl: `vless://${uuid}@${host}:${VLESS_PORT}?security=tls&encryption=none&type=tcp&fp=chrome&flow=xtls-rprx-vision&sni=${sni}&allowInsecure=1#OmniSNI-${sni}`,
     },
     reality: {
-      shareUrl: `vless://${uuid}@${host}:8443?security=reality&sni=${REALITY_SNI}&fp=chrome&type=tcp&flow=xtls-rprx-vision&pbk=${kp.publicKey}&sid=${crypto.randomBytes(4).toString("hex")}&encryption=none#OmniSNI-Reality`,
+      shareUrl: `vless://${uuid}@${host}:${REALITY_PORT}?security=reality&sni=${REALITY_SNI}&fp=chrome&type=tcp&flow=xtls-rprx-vision&pbk=${kp.publicKey}&sid=${crypto.randomBytes(4).toString("hex")}&encryption=none#OmniSNI-Reality`,
     },
     vless_ws: {
-      shareUrl: `vless://${uuid}@${host}:${WS_PORT}?security=tls&encryption=none&type=ws&host=${sni}&path=%2Fvless-ws&sni=${sni}&fp=chrome&allowInsecure=1#OmniSNI-WS`,
+      shareUrl: `vless://${uuid}@${host}:${VLESS_WS_PORT}?security=tls&encryption=none&type=ws&host=${sni}&path=%2Fvless-ws&sni=${sni}&fp=chrome&allowInsecure=1#OmniSNI-WS`,
     },
     vless_grpc: {
-      shareUrl: `vless://${uuid}@${host}:${GRPC_PORT}?security=tls&encryption=none&type=grpc&serviceName=omnisni&sni=${sni}&fp=chrome&allowInsecure=1#OmniSNI-gRPC`,
+      shareUrl: `vless://${uuid}@${host}:${VLESS_GRPC_PORT}?security=tls&encryption=none&type=grpc&serviceName=omnisni&sni=${sni}&fp=chrome&allowInsecure=1#OmniSNI-gRPC`,
     },
     clash: {
-      content: `# clash meta\nmixed-port: 7890\nmode: rule\nproxies:\n  - name: "OmniSNI-VLESS"\n    type: vless\n    server: ${host}\n    port: ${VPN_PORT}\n    uuid: ${uuid}\n    network: tcp\n    udp: true\n    tls: true\n    flow: xtls-rprx-vision\n    servername: ${sni}\n    client-fingerprint: chrome\n    skip-cert-verify: true\nproxy-groups:\n  - name: PROXY\n    type: select\n    proxies: ["OmniSNI-VLESS", DIRECT]\nrules:\n  - GEOIP,private,DIRECT,no-resolve\n  - MATCH,PROXY\n`,
+      content: `# clash meta\nmixed-port: 7890\nmode: rule\nproxies:\n  - name: "OmniSNI-VLESS"\n    type: vless\n    server: ${host}\n    port: ${VLESS_PORT}\n    uuid: ${uuid}\n    network: tcp\n    udp: true\n    tls: true\n    flow: xtls-rprx-vision\n    servername: ${sni}\n    client-fingerprint: chrome\n    skip-cert-verify: true\nproxy-groups:\n  - name: PROXY\n    type: select\n    proxies: ["OmniSNI-VLESS", DIRECT]\nrules:\n  - GEOIP,private,DIRECT,no-resolve\n  - MATCH,PROXY\n`,
     },
     shadowsocks: {
-      shareUrl: `ss://${Buffer.from(`chacha20-ietf-poly1305:${ssPassword}`).toString("base64")}@${host}:8389#OmniSNI-SS`,
+      shareUrl: `ss://${Buffer.from(`chacha20-ietf-poly1305:${ssPassword}`).toString("base64")}@${host}:${SS_PORT}#OmniSNI-SS`,
     },
     shadowsocks_2022: {
-      shareUrl: `ss://2022-blake3-aes-128-gcm:${ss2022Key}@${host}:8390#OmniSNI-SS2022`,
+      shareUrl: `ss://2022-blake3-aes-128-gcm:${ss2022Key}@${host}:${SS2022_PORT}#OmniSNI-SS2022`,
     },
     trojan: {
-      shareUrl: `trojan://${acct.password}@${host}:${VPN_PORT + 3}?security=tls&sni=${sni}&fp=chrome&type=tcp&allowInsecure=1#OmniSNI-Trojan`,
+      shareUrl: `trojan://${acct.password}@${host}:${TROJAN_PORT}?security=tls&sni=${sni}&fp=chrome&type=tcp&allowInsecure=1#OmniSNI-Trojan`,
     },
     hysteria2: {
       shareUrl: `hysteria2://${acct.password}@${host}:${HY2_PORT}?insecure=1&sni=${sni}#OmniSNI-Hy2`,
@@ -412,7 +451,7 @@ function generateClientConfig(acct, sni) {
         log: { level: "warning" },
         inbounds: [{ type: "mixed", tag: "in", listen: "127.0.0.1", listen_port: 2080 }],
         outbounds: [{
-          type: "vless", tag: "out", server: host, server_port: VPN_PORT,
+          type: "vless", tag: "out", server: host, server_port: VLESS_PORT,
           uuid, flow: "xtls-rprx-vision",
           tls: { enabled: true, server_name: sni, insecure: true, utls: { enabled: true, fingerprint: "chrome" } },
         }],

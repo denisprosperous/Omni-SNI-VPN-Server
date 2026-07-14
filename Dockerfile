@@ -40,23 +40,35 @@ COPY src/ ./src/
 RUN mkdir -p /app/data
 
 # Default environment
+# PORT=3000 matches Snapdeploy / Railway / Render / Heroku convention.
+# The app reads process.env.PORT first (PaaS convention), falling back to API_PORT.
 ENV NODE_ENV=production \
-    API_PORT=8080 \
+    PORT=3000 \
+    API_PORT=3000 \
     VPN_PORT=443 \
     ADMIN_TOKEN=omnisni-admin-change-me \
     REALITY_SNI=www.microsoft.com \
     SERVER_HOST=auto \
-    HY2_PORT=8443 \
+    HY2_PORT=8444 \
     TUIC_PORT=8388 \
     WG_PORT=51820 \
     GRPC_PORT=444 \
-    WS_PORT=445
+    WS_PORT=445 \
+    VMESS_PORT=2053 \
+    VMESS_WS_PORT=2096 \
+    TROJAN_PORT=446 \
+    TROJAN_WS_PORT=447 \
+    REALITY_PORT=8443 \
+    SS_PORT=8389 \
+    SS2022_PORT=8390
 
-# Single HTTP port — what PaaS platforms route publicly
-EXPOSE 8080
+# Single HTTP port — what PaaS platforms route publicly.
+# Must match PORT above so Snapdeploy's validator sees no mismatch.
+EXPOSE 3000
 
-# Health check
+# Health check — uses the same PORT env var the app uses.
+# Shell form so we can expand $PORT at runtime.
 HEALTHCHECK --interval=30s --timeout=10s --start-period=40s --retries=3 \
-    CMD curl -fsS http://127.0.0.1:8080/api/health || exit 1
+    CMD curl -fsS "http://127.0.0.1:${PORT:-3000}/api/health" || exit 1
 
 CMD ["node", "src/server.js"]
