@@ -1,14 +1,12 @@
 {
   "name": "omnisni-vpn-server",
-  "version": "2.0.0",
+  "version": "2.1.0",
   "description": "Self-hosted VPN server with auto-provisioning API for OmniSNI — Xray-core + sing-box",
   "main": "src/server.js",
   "scripts": {
-    "start": "node src/server.js",
-    "dev": "node src/server.js"
+    "start": "node src/server.js"
   },
   "dependencies": {
-    "better-sqlite3": "^11.6.0",
     "express": "^4.21.0",
     "uuid": "^10.0.0"
   },

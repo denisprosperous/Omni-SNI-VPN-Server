@@ -1,53 +1,45 @@
-# syntax=docker/dockerfile:1.6
 # OmniSNI VPN Server — PaaS-friendly Dockerfile
-#
-# Publicly exposed HTTP port: 8080 (management API + health check)
-# VPN inbound ports (443, 444, 445, 446, 447, 8443, 8388, 8389, 8390, 51820/udp)
-# are opened inside the container; on platforms that only route one HTTP port
-# (Snapdeploy, Railway, Render free tier) the API still works and you can
-# point OmniSNI at this host. On platforms with full TCP/UDP routing
-# (fly.io, raw VPS) the VPN ports are reachable directly.
+# Pure-JS Node app + two static binaries (Xray, sing-box).
+# No native compilation needed (no python/make/g++ required).
 
 FROM node:20-slim
 
-# ---- 1. System deps (curl kept for HEALTHCHECK; sqlite3 for debugging) ----
+# System deps: curl for healthcheck, wget/unzip for binary download,
+# openssl for self-signed cert generation, ca-certificates for HTTPS.
 RUN apt-get update && apt-get install -y --no-install-recommends \
-        curl wget unzip ca-certificates sqlite3 openssl \
-        && rm -rf /var/lib/apt/lists/*
+        curl wget unzip ca-certificates openssl \
+    && rm -rf /var/lib/apt/lists/*
 
-# ---- 2. Xray-core (VLESS, VMess, Trojan, Shadowsocks, Reality, WS, gRPC) ----
+# Xray-core (VLESS, VMess, Trojan, Shadowsocks, Reality, WS, gRPC)
 ARG XRAY_VERSION=v25.1.30
-RUN set -eux; \
-    wget -qO /tmp/xray.zip "https://github.com/XTLS/Xray-core/releases/download/${XRAY_VERSION}/Xray-linux-64.zip"; \
-    unzip -o /tmp/xray.zip -d /usr/local/bin/ xray; \
-    chmod +x /usr/local/bin/xray; \
-    rm -f /tmp/xray.zip; \
-    /usr/local/bin/xray version
+RUN wget -qO /tmp/xray.zip "https://github.com/XTLS/Xray-core/releases/download/${XRAY_VERSION}/Xray-linux-64.zip" \
+    && unzip -o /tmp/xray.zip -d /usr/local/bin/ xray \
+    && chmod +x /usr/local/bin/xray \
+    && rm -f /tmp/xray.zip \
+    && /usr/local/bin/xray version
 
-# ---- 3. sing-box (Hysteria2, TUIC, WireGuard — QUIC/UDP protocols) ----
+# sing-box (Hysteria2, TUIC, WireGuard)
 ARG SINGBOX_VERSION=v1.11.3
-RUN set -eux; \
-    wget -qO /tmp/singbox.tar.gz "https://github.com/SagerNet/sing-box/releases/download/${SINGBOX_VERSION}/sing-box-${SINGBOX_VERSION}-linux-amd64.tar.gz"; \
-    tar -xzf /tmp/singbox.tar.gz -C /tmp/; \
-    cp /tmp/sing-box-${SINGBOX_VERSION}-linux-amd64/sing-box /usr/local/bin/; \
-    chmod +x /usr/local/bin/sing-box; \
-    rm -rf /tmp/singbox*; \
-    /usr/local/bin/sing-box version
+RUN wget -qO /tmp/sb.tar.gz "https://github.com/SagerNet/sing-box/releases/download/${SINGBOX_VERSION}/sing-box-${SINGBOX_VERSION}-linux-amd64.tar.gz" \
+    && tar -xzf /tmp/sb.tar.gz -C /tmp/ \
+    && cp /tmp/sing-box-${SINGBOX_VERSION}-linux-amd64/sing-box /usr/local/bin/ \
+    && chmod +x /usr/local/bin/sing-box \
+    && rm -rf /tmp/singbox* /tmp/sb.tar.gz \
+    && /usr/local/bin/sing-box version
 
-# ---- 4. App ----
 WORKDIR /app
 
-# Copy dependency manifest FIRST for better layer caching
+# Install deps FIRST (better layer caching)
 COPY package.json ./
 RUN npm install --production --no-audit --no-fund
 
 # Copy source
 COPY src/ ./src/
 
-# Runtime data directory (certs, keys, sqlite db, xray/singbox configs)
+# Data directory (certs, keys, accounts.json, configs)
 RUN mkdir -p /app/data
 
-# ---- 5. Default environment (override on the Snapdeploy dashboard) ----
+# Default environment
 ENV NODE_ENV=production \
     API_PORT=8080 \
     VPN_PORT=443 \
@@ -60,14 +52,11 @@ ENV NODE_ENV=production \
     GRPC_PORT=444 \
     WS_PORT=445
 
-# ---- 6. Ports ----
-# 8080 is the only port PaaS proxies publicly (HTTP → HTTPS at the edge).
-# VPN ports are listed for self-host / fly.io / raw VPS where they ARE routable.
+# Single HTTP port — what PaaS platforms route publicly
 EXPOSE 8080
 
-# ---- 7. Health check ----
+# Health check
 HEALTHCHECK --interval=30s --timeout=10s --start-period=40s --retries=3 \
-    CMD curl -fsS http://127.0.0.1:${API_PORT:-8080}/api/health || exit 1
+    CMD curl -fsS http://127.0.0.1:8080/api/health || exit 1
 
-# ---- 8. Start ----
 CMD ["node", "src/server.js"]
