@@ -1,0 +1,23 @@
+version: "3.8"
+
+services:
+  vpn-server:
+    build: .
+    container_name: omnisni-vpn-server
+    ports:
+      - "443:443"    # VPN server (Xray)
+      - "8080:8080"  # Management API
+    volumes:
+      - ./data:/app/data
+    environment:
+      - SERVER_HOST=${SERVER_HOST:-auto}
+      - API_PORT=8080
+      - VPN_PORT=443
+      - ADMIN_TOKEN=${ADMIN_TOKEN:-omnisni-admin-change-me}
+      - REALITY_SNI=${REALITY_SNI:-www.microsoft.com}
+    restart: unless-stopped
+    healthcheck:
+      test: ["CMD", "curl", "-f", "http://localhost:8080/api/health"]
+      interval: 30s
+      timeout: 5s
+      retries: 3
