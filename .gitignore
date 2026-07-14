@@ -1,6 +1,23 @@
+# Dependencies
 node_modules/
+
+# Runtime data (generated at container start)
 data/
 *.db
+*.db-journal
 *.pem
-*.json
+*.key
+
+# Lockfiles (optional - keep package-lock.json if you want reproducible installs)
+# package-lock.json
+
+# Local environment overrides
 .env
+.env.local
+.env.*.local
+
+# OS / editor
+.DS_Store
+*.swp
+.vscode/
+.idea/

@@ -4,26 +4,33 @@ services:
   vpn-server:
     build: .
     container_name: omnisni-vpn-server
+    # The only port most PaaS platforms publicly route is the HTTP API.
+    # VPN inbound ports are listed below for self-host / fly.io / raw VPS where
+    # TCP+UDP routing is available. On Snapdeploy only 8080 is reachable from
+    # the public URL; the VPN ports are still open inside the container.
     ports:
-      - "443:443"     # VLESS+TLS, VMess+TLS
-      - "444:444"     # VLESS+gRPC
-      - "445:445"     # VLESS+WS, VMess+WS
-      - "446:446"     # Trojan+TLS
-      - "447:447"     # Trojan+WS
-      - "8443:8443"   # VLESS+Reality
-      - "8388:8388"   # TUIC v5 (UDP)
-      - "8389:8389"   # Shadowsocks
-      - "8390:8390"   # Shadowsocks 2022
-      - "51820:51820/udp"  # WireGuard
-      - "8080:8080"   # Management API
-    volumes:
-      - ./data:/app/data
+      - "8080:8080"   # Management API (HTTP) — publicly routed on PaaS
+      # - "443:443"     # VLESS+TLS, VMess+TLS
+      # - "444:444"     # VLESS+gRPC
+      # - "445:445"     # VLESS+WS, VMess+WS
+      # - "446:446"     # Trojan+TLS
+      # - "447:447"     # Trojan+WS
+      # - "8443:8443"   # VLESS+Reality / Hysteria2
+      # - "8388:8388"   # TUIC v5 (UDP)
+      # - "8389:8389"   # Shadowsocks
+      # - "8390:8390"   # Shadowsocks 2022
+      # - "51820:51820/udp"  # WireGuard
     environment:
       - ADMIN_TOKEN=${ADMIN_TOKEN:-omnisni-admin-change-me}
       - REALITY_SNI=${REALITY_SNI:-www.microsoft.com}
+      - SERVER_HOST=${SERVER_HOST:-auto}
+      - VPN_PORT=${VPN_PORT:-443}
+      - API_PORT=${API_PORT:-8080}
+    volumes:
+      - ./data:/app/data
     restart: unless-stopped
     healthcheck:
       test: ["CMD", "curl", "-f", "http://localhost:8080/api/health"]
       interval: 30s
-      timeout: 5s
+      timeout: 10s
       retries: 3

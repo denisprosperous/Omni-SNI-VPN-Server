@@ -15,7 +15,10 @@ const { v4: uuidv4 } = require("uuid")
 const Database = require("better-sqlite3")
 
 // --- Configuration ---
-const API_PORT = process.env.API_PORT || 8080
+// PaaS platforms (Snapdeploy, Railway, Render, Heroku) inject PORT to tell the
+// container which port their edge proxy will route to. We honor it for the
+// management API; VPN inbound ports are fixed because clients hard-code them.
+const API_PORT = process.env.PORT || process.env.API_PORT || 8080
 const VPN_PORT = process.env.VPN_PORT || 443
 const ADMIN_TOKEN = process.env.ADMIN_TOKEN || "omnisni-admin-change-me"
 const REALITY_SNI = process.env.REALITY_SNI || "www.microsoft.com"
