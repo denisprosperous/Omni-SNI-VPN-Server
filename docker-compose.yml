@@ -5,14 +5,20 @@ services:
     build: .
     container_name: omnisni-vpn-server
     ports:
-      - "443:443"    # VPN server (Xray)
-      - "8080:8080"  # Management API
+      - "443:443"     # VLESS+TLS, VMess+TLS
+      - "444:444"     # VLESS+gRPC
+      - "445:445"     # VLESS+WS, VMess+WS
+      - "446:446"     # Trojan+TLS
+      - "447:447"     # Trojan+WS
+      - "8443:8443"   # VLESS+Reality
+      - "8388:8388"   # TUIC v5 (UDP)
+      - "8389:8389"   # Shadowsocks
+      - "8390:8390"   # Shadowsocks 2022
+      - "51820:51820/udp"  # WireGuard
+      - "8080:8080"   # Management API
     volumes:
       - ./data:/app/data
     environment:
-      - SERVER_HOST=${SERVER_HOST:-auto}
-      - API_PORT=8080
-      - VPN_PORT=443
       - ADMIN_TOKEN=${ADMIN_TOKEN:-omnisni-admin-change-me}
       - REALITY_SNI=${REALITY_SNI:-www.microsoft.com}
     restart: unless-stopped

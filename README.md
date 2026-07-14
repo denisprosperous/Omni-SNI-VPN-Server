@@ -1,137 +1,92 @@
-# OmniSNI VPN Server
+# OmniSNI VPN Server v2.0
 
-Self-hosted VPN server with auto-provisioning API. Deploy to any container platform (snapdeploy.dev, Railway, Fly.io, Koyeb, Docker, etc.)
+Self-hosted VPN server with **14 protocols** and auto-provisioning API. Deploy to any container platform.
 
-## Features
+## Supported Protocols (14!)
 
-- **Xray-core** engine — supports VLESS, VMess, Trojan, Shadowsocks, VLESS+Reality
-- **Auto-provisioning API** — create/list/revoke VPN accounts via REST
-- **Multi-protocol** — one server, all protocols
-- **SNI injection** — embed zero-rated SNI hosts in client configs
-- **Account management** — time-limited accounts (1 day, 1 week, 1 month, unlimited)
-- **Health monitoring** — server stats, active connections, bandwidth tracking
-- **Docker-ready** — one command deploy
+| # | Protocol | Engine | Port | Transport |
+|---|----------|--------|------|-----------|
+| 1 | VLESS + TLS | Xray | 443 | TCP |
+| 2 | VLESS + Reality | Xray | 8443 | TCP |
+| 3 | VLESS + WebSocket | Xray | 445 | WS+TLS |
+| 4 | VLESS + gRPC | Xray | 444 | gRPC+TLS |
+| 5 | VMess + TLS | Xray | 445 | TCP |
+| 6 | VMess + WebSocket | Xray | 445 | WS+TLS |
+| 7 | Trojan + TLS | Xray | 446 | TCP |
+| 8 | Trojan + WebSocket | Xray | 447 | WS+TLS |
+| 9 | Shadowsocks | Xray | 8389 | TCP+UDP |
+| 10 | Shadowsocks 2022 | Xray | 8390 | TCP+UDP |
+| 11 | Hysteria 2 | sing-box | 8443 | QUIC |
+| 12 | TUIC v5 | sing-box | 8388 | QUIC |
+| 13 | WireGuard | sing-box | 51820 | UDP |
+| 14 | SSH Tunnel | system | 22 | TCP |
 
-## Quick Deploy
+## Deploy to snapdeploy.dev
 
-### Option 1: snapdeploy.dev (Recommended — Free)
 1. Go to https://snapdeploy.dev/containers
-2. Connect your GitHub account
-3. Select repo: `denisprosperous/Omni-SNI-VPN-Server`
-4. Deploy — the Dockerfile handles everything
+2. Connect GitHub → select `denisprosperous/Onmi-SNI-VPN-Server`
+3. Set environment variables:
+   - `ADMIN_TOKEN` = your-secret-admin-token
+4. Deploy — the Dockerfile installs Xray-core + sing-box automatically
 
-### Option 2: Docker (Local/VPS)
+## Deploy with Docker
+
 ```bash
-docker build -t omnisni-vpn-server .
-docker run -d --name vpn-server -p 443:443 -p 8080:8080 -v $(pwd)/data:/app/data omnisni-vpn-server
+# Build and run
+docker build -t omnisni-vpn .
+docker run -d --name vpn \
+  -p 443:443 -p 444:444 -p 445:445 -p 446:446 -p 447:447 \
+  -p 8443:8443 -p 8388:8388 -p 8389:8390 -p 51820:51820/udp \
+  -p 8080:8080 \
+  -e ADMIN_TOKEN=your-secret-token \
+  -v $(pwd)/data:/app/data \
+  omnisni-vpn
+
+# Or with docker-compose
+ADMIN_TOKEN=your-secret-token docker-compose up -d
 ```
 
-### Option 3: Docker Compose
+## API Usage
+
+### Create Account (returns all client configs)
 ```bash
-docker-compose up -d
+curl -X POST https://your-server:8080/api/accounts \
+  -H "Authorization: Bearer your-secret-token" \
+  -H "Content-Type: application/json" \
+  -d '{"plan":"week","protocol":"vless","sni":"free.facebook.com"}'
 ```
 
-## API Endpoints
-
-### Create Account
+### List Supported Protocols
 ```bash
-POST /api/accounts
-{
-  "plan": "week",          // day, week, month, unlimited
-  "protocol": "vless",     // vless, vmess, trojan, shadowsocks, reality
-  "sni": "free.facebook.com"  // zero-rated SNI host
-}
-```
-Response:
-```json
-{
-  "uuid": "9090b0b7-3b48-401e-a19a-3de508699630",
-  "username": "omnisni-abc123",
-  "password": "xyz789",
-  "protocol": "vless",
-  "server": "your-server-ip",
-  "port": 443,
-  "sni": "free.facebook.com",
-  "expiresAt": "2025-07-18T00:00:00Z",
-  "configs": {
-    "v2ray": { "content": "...", "shareUrl": "vless://..." },
-    "clash": { "content": "..." },
-    "shadowsocks": { "content": "...", "shareUrl": "ss://..." }
-  }
-}
+curl https://your-server:8080/api/protocols
 ```
 
-### List Accounts
+### Server Info
 ```bash
-GET /api/accounts
-```
-
-### Revoke Account
-```bash
-DELETE /api/accounts/:uuid
-```
-
-### Server Health
-```bash
-GET /api/health
-```
-
-### Generate Client Config
-```bash
-POST /api/config
-{
-  "uuid": "9090b0b7-...",
-  "format": "v2ray",  // v2ray, clash, shadowsocks, trojan, sing-box
-  "sni": "free.facebook.com"
-}
+curl https://your-server:8080/api/info
 ```
 
 ## Environment Variables
 
 | Variable | Default | Description |
 |----------|---------|-------------|
-| `SERVER_HOST` | auto-detected | Server's public IP/hostname |
+| `ADMIN_TOKEN` | omnisni-admin-change-me | API authentication |
+| `SERVER_HOST` | auto-detected | Server public IP |
+| `VPN_PORT` | 443 | Main VPN port |
 | `API_PORT` | 8080 | Management API port |
-| `VPN_PORT` | 443 | VPN server port |
-| `ADMIN_TOKEN` | random | API authentication token |
-| `REALITY_SNI` | www.microsoft.com | Reality borrowed SNI |
-| `REALITY_PRIVATE_KEY` | auto-generated | Reality x25519 private key |
+| `REALITY_SNI` | www.microsoft.com | Reality borrowed hostname |
+| `HY2_PORT` | 8443 | Hysteria2 port |
+| `TUIC_PORT` | 8388 | TUIC port |
+| `WG_PORT` | 51820 | WireGuard port |
 
-## Architecture
+## How It Works
 
 ```
-┌─────────────────────────────────────┐
-│         OmniSNI VPN Server          │
-│  ┌───────────┐  ┌────────────────┐  │
-│  │  Xray-core │  │  Management    │  │
-│  │  (port 443)│  │  API (8080)    │  │
-│  └─────┬─────┘  └───────┬────────┘  │
-│        │                │            │
-│        ▼                ▼            │
-│  ┌───────────┐  ┌────────────────┐  │
-│  │  VPN Tunnel│  │  Account DB    │  │
-│  │  (VLESS,   │  │  (SQLite)      │  │
-│  │   Trojan,  │  │  - UUIDs       │  │
-│  │   SS, etc) │  │  - Expiry      │  │
-│  └───────────┘  │  - Bandwidth    │  │
-│                  └────────────────┘  │
-└─────────────────────────────────────┘
-         ↑                    ↑
-    Client connects      OmniSNI platform
-    with UUID            creates accounts
-    from config          via API
+OmniSNI Platform → POST /api/accounts → VPN Server creates UUID in Xray/sing-box
+                                      → Returns client configs (VLESS, SS, Trojan, etc.)
+User imports config → V2RayNG/Clash → Connects to VPN Server with UUID
+                                      → Server recognizes UUID → Internet access!
 ```
-
-## How It Works with OmniSNI Platform
-
-1. **OmniSNI platform** calls `POST /api/accounts` on your VPN server
-2. Server creates a real account in Xray's config with the UUID
-3. Server returns the UUID + auto-generated client configs
-4. **OmniSNI platform** gives the configs to the user
-5. User imports config into V2RayNG/Clash/Shadowsocks
-6. Client connects to YOUR server with the UUID
-7. **Server recognizes the UUID** → VPN connection established
-8. User gets internet access through the SNI tunnel
 
 ## License
 
